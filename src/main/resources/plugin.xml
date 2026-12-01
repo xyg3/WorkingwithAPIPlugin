@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plugin
+        id="com.nomagic.training.apis"
+        name="working_with_api"
+        version="1.0"
+        provider-name="NoMagic"
+        class="com.nomagic.training.apis.WorkingWithAPIPlugin">
+
+    <requires>
+        <api version="1.2"/>
+    </requires>
+
+    <runtime>
+        <library name="working_with_api.jar"/>
+    </runtime>
+</plugin>

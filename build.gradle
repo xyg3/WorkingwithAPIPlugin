@@ -1,0 +1,112 @@
+plugins {
+    id 'java'
+}
+
+group = 'com.nomagic.training'
+version = '1.0.0'
+
+// 1. 获取目标版本的安装根路径
+def targetVersion = findProperty('targetVersion') ?: '2026R1'
+def catiaHomeProp = findProperty("catia.home.${targetVersion}")
+
+if (!catiaHomeProp) {
+    throw new GradleException("未在 gradle.properties 中配置 catia.home.${targetVersion} 的路径！")
+}
+
+def catiaHome = file(catiaHomeProp)
+if (!catiaHome.exists()) {
+    throw new GradleException("未找到 CATIA Magic 安装目录: ${catiaHome.absolutePath}")
+}
+
+// 2. 编译选项与源码编码
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    // 若 CATIA Magic 运行在 Java 17，建议匹配对应目标版本
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+// 3. 动态依赖扫描（全部采用 compileOnly，不打进插件最终产物）
+dependencies {
+    // 自动扫描 MagicDraw 安装目录下的核心库及全部依赖
+    compileOnly fileTree(dir: new File(catiaHome, 'lib'), include: ['**/*.jar'])
+    // 自动扫描已安装插件的开放 API（如 SysML Profile、UML 支持包等）
+    compileOnly fileTree(dir: new File(catiaHome, 'plugins'), include: ['**/*.jar'])
+}
+
+// 4. 打包插件 JAR（保持文件名规范）
+tasks.named('jar', Jar) {
+    archiveBaseName.set(project.property('plugin.name').toString())
+    archiveVersion.set('') // 不带版本后缀，避免覆盖部署时路径混乱
+}
+
+// 5. 一键部署任务：将插件 JAR 与 plugin.xml 发布到安装目录的 plugins 下
+def targetPluginDir = new File(catiaHome, "plugins/${project.property('plugin.id')}")
+
+tasks.register('deployPlugin', Copy) {
+    group = 'magicdraw'
+    description = "编译并部署插件到 ${targetVersion} 的 plugins 目录"
+    dependsOn tasks.named('jar')
+
+    // 复制编译产物 JAR
+    from tasks.named('jar')
+    // 复制 plugin.xml
+    from('src/main/resources') {
+        include 'plugin.xml'
+    }
+    into targetPluginDir
+
+    doLast {
+        println ">>> 插件已成功部署至: ${targetPluginDir.absolutePath}"
+    }
+}
+
+// 6. 一键调试启动任务：拉起 CATIA Magic 主程序并接入断点
+tasks.register('runMagicDraw', JavaExec) {
+    group = 'magicdraw'
+    description = "一键部署并启动 ${targetVersion} 运行/调试"
+    dependsOn tasks.named('deployPlugin')
+
+    // 优先使用 MagicDraw 安装目录下自带的 JRE，避免被本地外部 JDK 21 影响
+    def bundledJava = new File(catiaHome, 'jre/bin/java.exe')
+    if (bundledJava.exists()) {
+        executable = bundledJava.absolutePath
+    }
+
+    // 关键：工作目录必须指向安装根目录，否则找不到 properties 配置文件
+    workingDir = catiaHome
+
+    // 完全对齐官方 msosa.properties 的配置，只加载 lib/classpath.jar
+    classpath = files(new File(catiaHome, 'lib/classpath.jar'))
+
+    // MagicDraw 主入口类
+    mainClass.set('com.nomagic.magicdraw.Main')
+
+    // 启动 JVM 参数与模块化反射权限
+    jvmArgs = [
+        "-XX:+IgnoreUnrecognizedVMOptions",
+        "-Xmx6000M",
+        "-Xss1024K",
+        "-DLOCALCONFIG=true",
+        "-Desi.system.config=data/application.conf",
+        "-Djdk.attach.allowAttachSelf=true",
+        "-Dsun.locale.formatasdefault=true",
+        "-XX:-OmitStackTraceInFastThrow",
+        "-Dadd.plugin.name.to.application.title=false",
+        "-Dstart.application.with.updm2.or.uaf.plugin=uaf",
+        "-Dmigrate.project.from.updm2.to.uaf=false",
+        "-Dfile.encoding=UTF-8",
+        "-Djdk.util.zip.disableZip64ExtraFieldValidation=true",
+        "-Dinitial.user.language=en",
+        "-Dinstall.root=${catiaHome.absolutePath.replace('\\', '/')}",
+        "-Dmd.class.path=lib",
+        "-Dcom.nomagic.magicdraw.launcher.config=bin/msosa.properties",
+        "-Dmd.plugins.dir=plugins",
+        // 引入官方的 vm.options，自动展开所有模块开放与反射权限参数
+        "@bin/vm.options"
+    ]
+
+    // 将子进程的标准输出和错误直接输出到 IDEA 控制台，不再被 Gradle 屏蔽！
+    standardOutput = System.out
+    errorOutput = System.err
+}
