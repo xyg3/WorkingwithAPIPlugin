@@ -2,3 +2,9 @@
 /.gradle/
 /build/
 /build/classes/java/main/
+
+# Python MCP server local artifacts
+/mcp-server/.venv/
+**/__pycache__/
+*.pyc
+*.egg-info/

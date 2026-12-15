@@ -3,14 +3,23 @@ package com.nomagic.training.apis.configurators;
 import com.nomagic.actions.AMConfigurator;
 import com.nomagic.actions.ActionsCategory;
 import com.nomagic.actions.ActionsManager;
+import com.nomagic.magicdraw.actions.MDAction;
 import com.nomagic.magicdraw.actions.MDActionsCategory;
 import com.nomagic.training.apis.actions.ImportIFDefAction;
 
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
 public class MainMenuConfigurator implements AMConfigurator {
-    private final ImportIFDefAction importIFDefAction;
+    private final List<MDAction> actions;
 
     public MainMenuConfigurator(ImportIFDefAction importInterfaceAction) {
-        this.importIFDefAction = importInterfaceAction;
+        this.actions = Collections.singletonList(importInterfaceAction);
+    }
+
+    public MainMenuConfigurator(MDAction... actions) {
+        this.actions = actions == null ? Collections.emptyList() : Arrays.asList(actions);
     }
 
     @Override
@@ -22,7 +31,11 @@ public class MainMenuConfigurator implements AMConfigurator {
             category.setNested(true); // 设置为嵌套菜单，形成顶层主菜单下拉菜单
             actionsManager.addCategory(category);
         }
-        category.addAction(importIFDefAction);
+        for (MDAction action : actions) {
+            if (action != null) {
+                category.addAction(action);
+            }
+        }
     }
 
     @Override

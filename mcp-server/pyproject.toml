@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "magic-mcp-bridge-server"
+version = "2.3.5"
+description = "MCP server bridging AI assistants to CATIA Magic"
+requires-python = ">=3.10"
+license = "MIT"
+authors = [
+    { name = "Cole Lyons" },
+]
+keywords = ["mcp", "cameo", "catia-magic", "sysml", "uml", "mbse"]
+dependencies = [
+    "mcp>=1.0.0,<2.0.0",
+    "httpx>=0.25.0",
+    "Pillow>=10.0.0",
+    "python-pptx>=1.0.2",
+]
+
+[project.urls]
+Homepage = "https://github.com/ajhcs/cameo-mcp-bridge"
+Repository = "https://github.com/ajhcs/cameo-mcp-bridge"
+Issues = "https://github.com/ajhcs/cameo-mcp-bridge/issues"
+
+[project.scripts]
+magic-mcp-bridge = "cameo_mcp.server:main"
+magic-ai-backend = "cameo_mcp.web_backend:main"
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["cameo_mcp*"]

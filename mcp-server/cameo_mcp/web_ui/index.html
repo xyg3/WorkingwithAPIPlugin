@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>CATIA Magic AI 建模助手</title>
+<style>
+  :root {
+    --bg: #f6f8fb;
+    --surface: #ffffff;
+    --surface-alt: #f0f3f8;
+    --border: #dde3ee;
+    --text: #1b2432;
+    --text-muted: #5d6b82;
+    --primary: #2563eb;
+    --primary-hover: #1d4ed8;
+    --user-bg: #2563eb;
+    --user-text: #ffffff;
+    --ok: #16a34a;
+    --warn: #d97706;
+    --err: #dc2626;
+    --radius: 10px;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    --mono: Consolas, "Cascadia Code", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+  /* Header */
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    gap: 8px;
+  }
+  .brand {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .brand-title {
+    font-weight: 600;
+    font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .status-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--warn);
+    flex-shrink: 0;
+  }
+  .dot.ok { background: var(--ok); }
+  .dot.err { background: var(--err); }
+  .header-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .icon-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .icon-btn:hover { background: var(--surface-alt); }
+
+  /* Settings Drawer */
+  .settings-panel {
+    display: none;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 12px;
+    flex-shrink: 0;
+  }
+  .settings-panel.open { display: block; }
+  .field { margin-bottom: 8px; }
+  .field label {
+    display: block;
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-bottom: 3px;
+  }
+  .field input, .field select {
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 12px;
+    font-family: var(--font);
+    outline: none;
+  }
+  .field input:focus, .field select:focus { border-color: var(--primary); }
+  .settings-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 8px;
+  }
+  .save-msg { font-size: 11px; color: var(--ok); }
+  .btn-primary {
+    background: var(--primary);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .btn-primary:hover { background: var(--primary-hover); }
+  .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  /* Messages */
+  .messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .welcome {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px;
+  }
+  .welcome h3 { margin: 0 0 6px 0; font-size: 14px; }
+  .welcome p { margin: 0 0 10px 0; color: var(--text-muted); font-size: 12px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 4px 10px;
+    font-size: 11.5px;
+    cursor: pointer;
+    color: var(--text);
+  }
+  .chip:hover { border-color: var(--primary); color: var(--primary); }
+
+  .msg {
+    display: flex;
+    flex-direction: column;
+    max-width: 96%;
+  }
+  .msg.user { align-self: flex-end; }
+  .msg.assistant { align-self: flex-start; width: 100%; max-width: 100%; }
+  .bubble {
+    padding: 8px 11px;
+    border-radius: var(--radius);
+    word-break: break-word;
+  }
+  .msg.user .bubble {
+    background: var(--user-bg);
+    color: var(--user-text);
+    white-space: pre-wrap;
+  }
+  .msg.assistant .bubble {
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .bubble pre {
+    background: #1e293b;
+    color: #e2e8f0;
+    padding: 8px;
+    border-radius: 6px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 11.5px;
+    margin: 6px 0;
+  }
+  .bubble code {
+    background: var(--surface-alt);
+    padding: 1px 4px;
+    border-radius: 4px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+  .bubble pre code { background: transparent; padding: 0; }
+  .bubble ul { margin: 4px 0; padding-left: 18px; }
+  .bubble p { margin: 4px 0; }
+
+  .reasoning-box {
+    background: #f8fafc;
+    border: 1px dashed var(--border);
+    border-radius: 6px;
+    padding: 6px 8px;
+    margin-bottom: 6px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+  .reasoning-box summary { cursor: pointer; font-weight: 500; }
+  .reasoning-content { white-space: pre-wrap; margin-top: 4px; }
+
+  .tool-card {
+    background: var(--surface-alt);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 8px;
+    margin-bottom: 6px;
+    font-size: 11.5px;
+  }
+  .tool-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    cursor: pointer;
+    font-family: var(--mono);
+  }
+  .tool-badge { font-family: var(--font); font-size: 11px; padding: 1px 6px; border-radius: 10px; }
+  .tool-badge.run { background: #dbeafe; color: #1d4ed8; }
+  .tool-badge.ok { background: #dcfce7; color: #15803d; }
+  .tool-badge.err { background: #fee2e2; color: #b91c1c; }
+  .tool-body {
+    display: none;
+    margin-top: 6px;
+    font-family: var(--mono);
+    font-size: 11px;
+    white-space: pre-wrap;
+    color: var(--text-muted);
+    max-height: 160px;
+    overflow-y: auto;
+  }
+  .tool-card.expanded .tool-body { display: block; }
+
+  .err-banner {
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    color: var(--err);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+
+  /* Composer */
+  .composer {
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    padding: 8px 10px;
+    flex-shrink: 0;
+  }
+  .composer-opts {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+  .composer-opts label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+  }
+  .input-row {
+    display: flex;
+    gap: 6px;
+    align-items: flex-end;
+  }
+  .input-row textarea {
+    flex: 1;
+    resize: none;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 9px;
+    font-family: var(--font);
+    font-size: 12.5px;
+    min-height: 38px;
+    max-height: 120px;
+    outline: none;
+  }
+  .input-row textarea:focus { border-color: var(--primary); }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="header">
+    <div class="brand">
+      <div class="brand-title">CATIA Magic AI 建模助手</div>
+      <div class="status-row">
+        <span id="statusDot" class="dot"></span>
+        <span id="statusText">正在连接 CATIA Magic...</span>
+      </div>
+    </div>
+    <div class="header-actions">
+      <button class="icon-btn" id="btnNew" title="清空当前对话">新对话</button>
+      <button class="icon-btn" id="btnSettings" title="配置 DeepSeek API">设置</button>
+    </div>
+  </div>
+
+  <div class="settings-panel" id="settingsPanel">
+    <div class="field">
+      <label>DeepSeek API Key</label>
+      <input type="password" id="cfgApiKey" placeholder="sk-..." />
+    </div>
+    <div class="field">
+      <label>API Base URL（官方或内网私有化地址）</label>
+      <input type="text" id="cfgBaseUrl" placeholder="https://api.deepseek.com" />
+    </div>
+    <div class="field">
+      <label>模型名称</label>
+      <select id="cfgModel">
+        <option value="deepseek-chat">deepseek-chat（推荐，工具调用快）</option>
+        <option value="deepseek-reasoner">deepseek-reasoner（深度推理 R1）</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>HTTP 代理（可选，直连留空，例如 http://10.5.133.1:8080）</label>
+      <input type="text" id="cfgProxy" placeholder="留空则直连" />
+    </div>
+    <div class="settings-footer">
+      <span class="save-msg" id="saveMsg"></span>
+      <button class="btn-primary" id="btnSaveCfg">保存配置</button>
+    </div>
+  </div>
+
+  <div class="messages" id="messages">
+    <div class="welcome" id="welcomeBox">
+      <h3>欢迎使用 DeepSeek SysMLv1 建模助手</h3>
+      <p>可直接查询、创建、修改 CATIA Magic 中的 SysMLv1 元素、关系、BDD/IBD/状态机图表与需求矩阵。首次使用请先点击右上角「设置」填写 DeepSeek API Key。</p>
+      <div class="chips">
+        <button class="chip" data-prompt="查看当前 CATIA Magic 工程名称和顶层包结构">查看工程结构</button>
+        <button class="chip" data-prompt="列出当前工程中的所有 SysML 图表">列出所有图表</button>
+        <button class="chip" data-prompt="在根模型下创建一个名为 AI_Demo 的包，在其中创建一张 BDD 图，并添加 System、Sensor、Controller 三个 Block 及组合关系后自动布局">创建示例 BDD</button>
+        <button class="chip" data-prompt="查询当前工程中的所有需求元素并检查需求文本完整性">检查需求质量</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="composer">
+    <div class="composer-opts">
+      <label>
+        <input type="checkbox" id="chkContext" checked />
+        附带当前选中元素与活动图上下文
+      </label>
+      <span id="modelTag">DeepSeek</span>
+    </div>
+    <div class="input-row">
+      <textarea id="inputBox" rows="2" placeholder="输入 SysMLv1 建模指令... (Enter 发送，Shift+Enter 换行)"></textarea>
+      <button class="btn-primary" id="btnSend">发送</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const sessionId = "magic_" + Date.now();
+let isStreaming = false;
+
+const elMessages = document.getElementById("messages");
+const elInput = document.getElementById("inputBox");
+const elSend = document.getElementById("btnSend");
+const elStatusDot = document.getElementById("statusDot");
+const elStatusText = document.getElementById("statusText");
+const elSettings = document.getElementById("settingsPanel");
+const elModelTag = document.getElementById("modelTag");
+const elSaveMsg = document.getElementById("saveMsg");
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function renderMarkdown(text) {
+  if (!text) return "";
+  let html = escapeHtml(text);
+  // Fenced code blocks
+  html = html.replace(/```(\w*)\n([\s\S]*?)```/g, (_, lang, code) => `<pre><code>${code}</code></pre>`);
+  // Inline code
+  html = html.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+  // Bold
+  html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  // Headings
+  html = html.replace(/^### (.+)$/gm, "<strong>$1</strong>");
+  html = html.replace(/^## (.+)$/gm, "<strong>$1</strong>");
+  // Bullet lines
+  html = html.replace(/^- (.+)$/gm, "• $1");
+  // Line breaks
+  html = html.replace(/\n/g, "<br>");
+  return html;
+}
+
+function scrollToBottom() {
+  elMessages.scrollTop = elMessages.scrollHeight;
+}
+
+async function refreshHealth() {
+  try {
+    const res = await fetch("/api/health");
+    const data = await res.json();
+    if (data.bridgeConnected) {
+      elStatusDot.className = "dot ok";
+      const projName = data.project && data.project.name ? data.project.name : "未打开工程";
+      elStatusText.textContent = `已连接 CATIA Magic · ${projName}`;
+    } else {
+      elStatusDot.className = "dot err";
+      elStatusText.textContent = "等待 CATIA Magic 桥接服务...";
+    }
+    if (data.config) {
+      elModelTag.textContent = data.config.model || "deepseek-chat";
+      document.getElementById("cfgBaseUrl").value = data.config.baseUrl || "https://api.deepseek.com";
+      document.getElementById("cfgModel").value = data.config.model || "deepseek-chat";
+      document.getElementById("cfgProxy").value = data.config.proxyUrl || "";
+      if (data.config.hasApiKey && !document.getElementById("cfgApiKey").value) {
+        document.getElementById("cfgApiKey").placeholder = data.config.apiKeyPreview + " (已保存)";
+      }
+      if (!data.config.hasApiKey) {
+        elSettings.classList.add("open");
+      }
+    }
+  } catch (e) {
+    elStatusDot.className = "dot err";
+    elStatusText.textContent = "本地 AI 后端未就绪";
+  }
+}
+
+document.getElementById("btnSettings").addEventListener("click", () => {
+  elSettings.classList.toggle("open");
+  elSaveMsg.textContent = "";
+});
+
+document.getElementById("btnSaveCfg").addEventListener("click", async () => {
+  const payload = {
+    api_key: document.getElementById("cfgApiKey").value,
+    base_url: document.getElementById("cfgBaseUrl").value,
+    model: document.getElementById("cfgModel").value,
+    proxy_url: document.getElementById("cfgProxy").value,
+  };
+  const res = await fetch("/api/config", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  if (data.saved) {
+    elSaveMsg.textContent = "已保存";
+    document.getElementById("cfgApiKey").value = "";
+    await refreshHealth();
+    setTimeout(() => { elSettings.classList.remove("open"); elSaveMsg.textContent = ""; }, 900);
+  }
+});
+
+document.getElementById("btnNew").addEventListener("click", async () => {
+  if (isStreaming) return;
+  await fetch("/api/chat/reset", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sessionId }),
+  });
+  elMessages.querySelectorAll(".msg, .err-banner").forEach(n => n.remove());
+  document.getElementById("welcomeBox").style.display = "block";
+});
+
+document.querySelectorAll(".chip").forEach(chip => {
+  chip.addEventListener("click", () => {
+    elInput.value = chip.getAttribute("data-prompt");
+    sendMessage();
+  });
+});
+
+elSend.addEventListener("click", sendMessage);
+elInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendMessage();
+  }
+});
+
+async function sendMessage() {
+  const text = elInput.value.trim();
+  if (!text || isStreaming) return;
+
+  const welcome = document.getElementById("welcomeBox");
+  if (welcome) welcome.style.display = "none";
+
+  isStreaming = true;
+  elSend.disabled = true;
+  elInput.value = "";
+
+  // Render user bubble
+  const userDiv = document.createElement("div");
+  userDiv.className = "msg user";
+  userDiv.innerHTML = `<div class="bubble">${escapeHtml(text)}</div>`;
+  elMessages.appendChild(userDiv);
+
+  // Render assistant container
+  const assistantDiv = document.createElement("div");
+  assistantDiv.className = "msg assistant";
+  const bubble = document.createElement("div");
+  bubble.className = "bubble";
+  const toolsContainer = document.createElement("div");
+  const reasoningEl = document.createElement("details");
+  reasoningEl.className = "reasoning-box";
+  reasoningEl.style.display = "none";
+  reasoningEl.innerHTML = `<summary>深度思考过程</summary><div class="reasoning-content"></div>`;
+  const answerEl = document.createElement("div");
+  answerEl.innerHTML = `<span style="color:var(--text-muted)">思考中...</span>`;
+
+  bubble.appendChild(reasoningEl);
+  bubble.appendChild(toolsContainer);
+  bubble.appendChild(answerEl);
+  assistantDiv.appendChild(bubble);
+  elMessages.appendChild(assistantDiv);
+  scrollToBottom();
+
+  let fullAnswer = "";
+  let fullReasoning = "";
+  const toolCards = {};
+
+  try {
+    const res = await fetch("/api/chat/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        sessionId,
+        message: text,
+        includeContext: document.getElementById("chkContext").checked,
+      }),
+    });
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const events = buffer.split("\n\n");
+      buffer = events.pop() || "";
+
+      for (const raw of events) {
+        let evName = "message";
+        let evData = "";
+        for (const line of raw.split("\n")) {
+          if (line.startsWith("event:")) evName = line.slice(6).trim();
+          else if (line.startsWith("data:")) evData += line.slice(5).trim();
+        }
+        if (!evData) continue;
+        const payload = JSON.parse(evData);
+
+        if (evName === "reasoning") {
+          reasoningEl.style.display = "block";
+          fullReasoning += payload.delta || "";
+          reasoningEl.querySelector(".reasoning-content").textContent = fullReasoning;
+        } else if (evName === "token") {
+          fullAnswer += payload.delta || "";
+          answerEl.innerHTML = renderMarkdown(fullAnswer);
+        } else if (evName === "tool_call") {
+          const card = document.createElement("div");
+          card.className = "tool-card";
+          card.innerHTML = `
+            <div class="tool-header">
+              <span>⚙ ${escapeHtml(payload.name)}</span>
+              <span class="tool-badge run">执行中</span>
+            </div>
+            <div class="tool-body">参数: ${escapeHtml(JSON.stringify(payload.arguments || {}, null, 2))}</div>
+          `;
+          card.querySelector(".tool-header").addEventListener("click", () => card.classList.toggle("expanded"));
+          toolsContainer.appendChild(card);
+          toolCards[payload.id] = card;
+        } else if (evName === "tool_result") {
+          const card = toolCards[payload.id];
+          if (card) {
+            const badge = card.querySelector(".tool-badge");
+            badge.className = "tool-badge " + (payload.ok ? "ok" : "err");
+            badge.textContent = payload.ok ? "完成" : "失败";
+            const body = card.querySelector(".tool-body");
+            body.textContent += "\n\n返回: " + (payload.preview || "");
+          }
+        } else if (evName === "error") {
+          const errDiv = document.createElement("div");
+          errDiv.className = "err-banner";
+          errDiv.textContent = payload.message || "发生未知错误";
+          bubble.appendChild(errDiv);
+          if (!fullAnswer) answerEl.textContent = "";
+        } else if (evName === "done") {
+          if (!fullAnswer) answerEl.textContent = "已完成操作。";
+        }
+        scrollToBottom();
+      }
+    }
+  } catch (e) {
+    const errDiv = document.createElement("div");
+    errDiv.className = "err-banner";
+    errDiv.textContent = "请求失败: " + e.message;
+    bubble.appendChild(errDiv);
+  } finally {
+    isStreaming = false;
+    elSend.disabled = false;
+    elInput.focus();
+    refreshHealth();
+  }
+}
+
+refreshHealth();
+setInterval(refreshHealth, 8000);
+</script>
+</body>
+</html>

@@ -8,9 +8,11 @@
 
     <requires>
         <api version="1.2"/>
+        <required-plugin id="com.nomagic.magicdraw.diagramtable" name="Diagram Table" version="2024x" optional="true"/>
+        <required-plugin id="com.nomagic.magicdraw.visualization.relationshipmap" name="Relation Map" version="2024x" optional="true"/>
     </requires>
 
     <runtime>
-        <library name="working_with_api.jar"/>
+        <library name="WorkingwithAPIPlugin.jar"/>
     </runtime>
 </plugin>

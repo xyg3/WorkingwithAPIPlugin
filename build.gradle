@@ -21,6 +21,7 @@ if (!catiaHome.exists()) {
 // 2. 编译选项与源码编码
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+    options.compilerArgs += ['-Xlint:-deprecation', '-Xlint:-unchecked']
     // 若 CATIA Magic 运行在 Java 17，建议匹配对应目标版本
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
@@ -28,10 +29,16 @@ tasks.withType(JavaCompile).configureEach {
 
 // 3. 动态依赖扫描（全部采用 compileOnly，不打进插件最终产物）
 dependencies {
+    // 优先加载 md.jar（完整实现），避免被 md_api.jar 的存根类遮蔽
+    compileOnly files(new File(catiaHome, 'lib/md.jar'))
     // 自动扫描 MagicDraw 安装目录下的核心库及全部依赖
     compileOnly fileTree(dir: new File(catiaHome, 'lib'), include: ['**/*.jar'])
     // 自动扫描已安装插件的开放 API（如 SysML Profile、UML 支持包等）
     compileOnly fileTree(dir: new File(catiaHome, 'plugins'), include: ['**/*.jar'])
+
+    // 单元测试依赖（复用 CATIA Magic 与 Gradle 本地库，离线可运行）
+    testImplementation fileTree(dir: new File(catiaHome, 'lib'), include: ['junit-4*.jar', 'gson-*.jar'])
+    testRuntimeOnly fileTree(dir: new File(gradle.gradleHomeDir, 'lib'), include: ['hamcrest-core-*.jar'])
 }
 
 // 4. 打包插件 JAR（保持文件名规范）
@@ -102,6 +109,7 @@ tasks.register('runMagicDraw', JavaExec) {
         "-Dmd.class.path=lib",
         "-Dcom.nomagic.magicdraw.launcher.config=bin/msosa.properties",
         "-Dmd.plugins.dir=plugins",
+        "-Dmagic.ai.mcp.dir=${file('mcp-server').absolutePath.replace('\\', '/')}",
         // 引入官方的 vm.options，自动展开所有模块开放与反射权限参数
         "@bin/vm.options"
     ]
