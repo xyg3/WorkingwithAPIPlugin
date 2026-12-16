@@ -233,6 +233,20 @@
     color: var(--text);
   }
   .chip:hover { border-color: var(--primary); color: var(--primary); }
+  .chip.active { background: #eff6ff; border-color: var(--primary); color: var(--primary); font-weight: 600; }
+  .quick-model-select {
+    border: 1px solid var(--border);
+    background: var(--surface-alt);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 2px 6px;
+    font-size: 11.5px;
+    font-family: var(--font);
+    cursor: pointer;
+    max-width: 170px;
+    outline: none;
+  }
+  .quick-model-select:focus { border-color: var(--primary); }
 
   .msg {
     display: flex;
@@ -397,19 +411,30 @@
 
   <div class="settings-panel" id="settingsPanel">
     <div class="field">
-      <label>DeepSeek API Key</label>
-      <input type="password" id="cfgApiKey" placeholder="sk-..." />
+      <label>服务商快捷预设</label>
+      <div class="chips">
+        <button type="button" class="chip" data-preset="deepseek">DeepSeek</button>
+        <button type="button" class="chip" data-preset="gemini">Gemini</button>
+        <button type="button" class="chip" data-preset="custom">自定义</button>
+      </div>
     </div>
     <div class="field">
-      <label>API Base URL（官方或内网私有化地址）</label>
+      <label>API Key（DeepSeek / Gemini / OpenAI 兼容）</label>
+      <input type="password" id="cfgApiKey" placeholder="sk-... 或 AIza..." />
+    </div>
+    <div class="field">
+      <label>API Base URL（官方、Gemini 或内网私有化地址）</label>
       <input type="text" id="cfgBaseUrl" placeholder="https://api.deepseek.com" />
     </div>
     <div class="field">
-      <label>模型名称</label>
-      <select id="cfgModel">
-        <option value="deepseek-chat">deepseek-chat（推荐，工具调用快）</option>
-        <option value="deepseek-reasoner">deepseek-reasoner（深度推理 R1）</option>
-      </select>
+      <label>模型名称（可下拉选择或直接输入任意模型名）</label>
+      <input type="text" id="cfgModel" list="modelSuggestions" placeholder="deepseek-chat / gemini-2.5-pro" />
+      <datalist id="modelSuggestions">
+        <option value="deepseek-chat"></option>
+        <option value="deepseek-reasoner"></option>
+        <option value="gemini-2.5-pro"></option>
+        <option value="gemini-2.5-flash"></option>
+      </datalist>
     </div>
     <div class="field">
       <label>HTTP 代理（可选，直连留空，例如 http://proxy-host:port）</label>
@@ -423,8 +448,8 @@
 
   <div class="messages" id="messages">
     <div class="welcome" id="welcomeBox">
-      <h3>欢迎使用 DeepSeek SysMLv1 建模助手</h3>
-      <p>可直接查询、创建、修改 CATIA Magic 中的 SysMLv1 元素、关系、BDD/IBD/状态机图表与需求矩阵。首次使用请先点击右上角「设置」填写 DeepSeek API Key。</p>
+      <h3>欢迎使用 AI SysMLv1 建模助手</h3>
+      <p>支持 DeepSeek、Gemini 及任意 OpenAI 兼容大模型，可直接查询、创建、修改 CATIA Magic 中的 SysMLv1 元素、关系、BDD/IBD/状态机图表与需求矩阵。首次使用请先点击右上角「设置」填写 API Key。</p>
       <div class="chips">
         <button class="chip" data-prompt="查看当前 CATIA Magic 工程名称和顶层包结构">查看工程结构</button>
         <button class="chip" data-prompt="列出当前工程中的所有 SysML 图表">列出所有图表</button>
@@ -440,7 +465,12 @@
         <input type="checkbox" id="chkContext" checked />
         附带当前选中元素与活动图上下文
       </label>
-      <span id="modelTag">DeepSeek</span>
+      <select id="quickModelSelect" class="quick-model-select" title="一键切换已保存的模型（自动带出各自的 Key 与 URL）">
+        <option value="deepseek::deepseek-chat">deepseek-chat</option>
+        <option value="deepseek::deepseek-reasoner">deepseek-reasoner</option>
+        <option value="gemini::gemini-2.5-pro">gemini-2.5-pro</option>
+        <option value="gemini::gemini-2.5-flash">gemini-2.5-flash</option>
+      </select>
     </div>
     <div class="input-row">
       <textarea id="inputBox" rows="2" placeholder="输入 SysMLv1 建模指令... (Enter 发送，Shift+Enter 换行)"></textarea>
@@ -463,11 +493,13 @@ const elStatusText = document.getElementById("statusText");
 const elSettings = document.getElementById("settingsPanel");
 const elHistory = document.getElementById("historyPanel");
 const elHistoryList = document.getElementById("historyList");
-const elModelTag = document.getElementById("modelTag");
+const elQuickModel = document.getElementById("quickModelSelect");
 const elSaveMsg = document.getElementById("saveMsg");
 const elSessionTag = document.getElementById("sessionTag");
 const elSessionTitle = document.getElementById("sessionTitle");
 let currentSessionTitle = "";
+let cachedConfig = null;
+let editingProvider = "deepseek";
 
 function updateSessionBar(title, isSaved) {
   currentSessionTitle = title || "";
@@ -509,6 +541,59 @@ function scrollToBottom() {
   elMessages.scrollTop = elMessages.scrollHeight;
 }
 
+function populateQuickModelSelect(cfg) {
+  const profiles = (cfg && cfg.profiles) || {};
+  const activeProvider = (cfg && cfg.activeProvider) || "deepseek";
+  const activeModel = (cfg && cfg.model) || "deepseek-chat";
+  const builtIn = [
+    { provider: "deepseek", model: "deepseek-chat", label: "deepseek-chat" },
+    { provider: "deepseek", model: "deepseek-reasoner", label: "deepseek-reasoner" },
+    { provider: "gemini", model: "gemini-2.5-pro", label: "gemini-2.5-pro" },
+    { provider: "gemini", model: "gemini-2.5-flash", label: "gemini-2.5-flash" },
+  ];
+  const entries = [...builtIn];
+  for (const pname of ["deepseek", "gemini", "custom"]) {
+    const p = profiles[pname];
+    if (p && p.model && !entries.some(e => e.provider === pname && e.model === p.model)) {
+      entries.push({ provider: pname, model: p.model, label: `${p.model} (${pname})` });
+    }
+  }
+  elQuickModel.innerHTML = "";
+  for (const e of entries) {
+    const p = profiles[e.provider] || {};
+    const opt = document.createElement("option");
+    opt.value = `${e.provider}::${e.model}`;
+    opt.textContent = p.hasApiKey ? `● ${e.label}` : `○ ${e.label}`;
+    elQuickModel.appendChild(opt);
+  }
+  const activeVal = `${activeProvider}::${activeModel}`;
+  if (Array.from(elQuickModel.options).some(o => o.value === activeVal)) {
+    elQuickModel.value = activeVal;
+  }
+}
+
+function loadProviderIntoForm(provider) {
+  editingProvider = provider || "deepseek";
+  document.querySelectorAll("[data-preset]").forEach(btn => {
+    btn.classList.toggle("active", btn.getAttribute("data-preset") === editingProvider);
+  });
+  const profiles = (cachedConfig && cachedConfig.profiles) || {};
+  const p = profiles[editingProvider] || {};
+  document.getElementById("cfgApiKey").value = "";
+  document.getElementById("cfgApiKey").placeholder = p.hasApiKey
+    ? (p.apiKeyPreview + " (已保存，留空则保持不变)")
+    : (editingProvider === "gemini" ? "AIza..." : "sk-...");
+  document.getElementById("cfgBaseUrl").value = p.baseUrl || (
+    editingProvider === "gemini"
+      ? "https://generativelanguage.googleapis.com/v1beta/openai"
+      : (editingProvider === "deepseek" ? "https://api.deepseek.com" : "")
+  );
+  document.getElementById("cfgModel").value = p.model || (
+    editingProvider === "gemini" ? "gemini-2.5-pro" : (editingProvider === "deepseek" ? "deepseek-chat" : "")
+  );
+  document.getElementById("cfgProxy").value = p.proxyUrl || "";
+}
+
 async function refreshHealth() {
   try {
     const res = await fetch("/api/health");
@@ -522,12 +607,10 @@ async function refreshHealth() {
       elStatusText.textContent = "等待 CATIA Magic 桥接服务...";
     }
     if (data.config) {
-      elModelTag.textContent = data.config.model || "deepseek-chat";
-      document.getElementById("cfgBaseUrl").value = data.config.baseUrl || "https://api.deepseek.com";
-      document.getElementById("cfgModel").value = data.config.model || "deepseek-chat";
-      document.getElementById("cfgProxy").value = data.config.proxyUrl || "";
-      if (data.config.hasApiKey && !document.getElementById("cfgApiKey").value) {
-        document.getElementById("cfgApiKey").placeholder = data.config.apiKeyPreview + " (已保存)";
+      cachedConfig = data.config;
+      populateQuickModelSelect(data.config);
+      if (!elSettings.classList.contains("open")) {
+        loadProviderIntoForm(data.config.activeProvider || "deepseek");
       }
       if (!data.config.hasApiKey) {
         elSettings.classList.add("open");
@@ -539,10 +622,48 @@ async function refreshHealth() {
   }
 }
 
+elQuickModel.addEventListener("change", async () => {
+  const [provider, model] = (elQuickModel.value || "").split("::");
+  if (!provider || !model) return;
+  const res = await fetch("/api/config", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "switch", provider, model }),
+  });
+  const data = await res.json();
+  if (data.config) {
+    cachedConfig = data.config;
+    populateQuickModelSelect(data.config);
+    loadProviderIntoForm(provider);
+    if (!data.config.hasApiKey) {
+      elHistory.classList.remove("open");
+      elSettings.classList.add("open");
+      elSaveMsg.textContent = `已切换到 ${model}，请先填写对应的 API Key`;
+      document.getElementById("cfgApiKey").focus();
+    }
+  }
+});
+
 document.getElementById("btnSettings").addEventListener("click", () => {
   elHistory.classList.remove("open");
+  const willOpen = !elSettings.classList.contains("open");
   elSettings.classList.toggle("open");
   elSaveMsg.textContent = "";
+  if (willOpen && cachedConfig) {
+    loadProviderIntoForm(cachedConfig.activeProvider || "deepseek");
+  }
+});
+
+document.querySelectorAll("[data-preset]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    const preset = btn.getAttribute("data-preset");
+    loadProviderIntoForm(preset);
+    const profiles = (cachedConfig && cachedConfig.profiles) || {};
+    const p = profiles[preset] || {};
+    elSaveMsg.textContent = p.hasApiKey
+      ? `已加载已保存的 ${preset} 配置，点「保存配置」即设为当前使用`
+      : `请填写 ${preset} 对应的 API Key 后点保存`;
+  });
 });
 
 document.getElementById("btnHistory").addEventListener("click", async () => {
@@ -701,6 +822,8 @@ function startNewSession() {
 
 document.getElementById("btnSaveCfg").addEventListener("click", async () => {
   const payload = {
+    action: "save",
+    provider: editingProvider,
     api_key: document.getElementById("cfgApiKey").value,
     base_url: document.getElementById("cfgBaseUrl").value,
     model: document.getElementById("cfgModel").value,
@@ -712,10 +835,12 @@ document.getElementById("btnSaveCfg").addEventListener("click", async () => {
     body: JSON.stringify(payload),
   });
   const data = await res.json();
-  if (data.saved) {
+  if (data.saved && data.config) {
+    cachedConfig = data.config;
+    populateQuickModelSelect(data.config);
+    loadProviderIntoForm(data.config.activeProvider || editingProvider);
     elSaveMsg.textContent = "已保存";
     document.getElementById("cfgApiKey").value = "";
-    await refreshHealth();
     setTimeout(() => { elSettings.classList.remove("open"); elSaveMsg.textContent = ""; }, 900);
   }
 });

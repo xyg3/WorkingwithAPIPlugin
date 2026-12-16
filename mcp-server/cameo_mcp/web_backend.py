@@ -370,62 +370,187 @@ def delete_session(session_id: str) -> bool:
     return False
 
 
-def load_config() -> dict[str, Any]:
-    cfg: dict[str, Any] = {
-        "api_key": os.environ.get("DEEPSEEK_API_KEY", ""),
-        "base_url": os.environ.get("DEEPSEEK_BASE_URL", DEFAULT_BASE_URL),
-        "model": os.environ.get("DEEPSEEK_MODEL", DEFAULT_MODEL),
-        "proxy_url": os.environ.get("MAGIC_AI_PROXY", ""),
+PROVIDER_DEFAULTS: dict[str, dict[str, str]] = {
+    "deepseek": {
+        "api_key": "",
+        "base_url": "https://api.deepseek.com",
+        "model": "deepseek-chat",
+        "proxy_url": "",
+    },
+    "gemini": {
+        "api_key": "",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "model": "gemini-2.5-pro",
+        "proxy_url": "",
+    },
+    "custom": {
+        "api_key": "",
+        "base_url": "",
+        "model": "",
+        "proxy_url": "",
+    },
+}
+
+
+def _infer_provider(base_url: str, model: str) -> str:
+    b = (base_url or "").lower()
+    m = (model or "").lower()
+    if "googleapis.com" in b or m.startswith("gemini"):
+        return "gemini"
+    if "deepseek" in b or m.startswith("deepseek"):
+        return "deepseek"
+    return "custom"
+
+
+def _default_store() -> dict[str, Any]:
+    profiles = {k: dict(v) for k, v in PROVIDER_DEFAULTS.items()}
+    if os.environ.get("DEEPSEEK_API_KEY"):
+        profiles["deepseek"]["api_key"] = os.environ["DEEPSEEK_API_KEY"]
+    if os.environ.get("DEEPSEEK_BASE_URL"):
+        profiles["deepseek"]["base_url"] = os.environ["DEEPSEEK_BASE_URL"]
+    if os.environ.get("DEEPSEEK_MODEL"):
+        profiles["deepseek"]["model"] = os.environ["DEEPSEEK_MODEL"]
+    if os.environ.get("GEMINI_API_KEY"):
+        profiles["gemini"]["api_key"] = os.environ["GEMINI_API_KEY"]
+    if os.environ.get("MAGIC_AI_PROXY"):
+        for p in profiles.values():
+            p["proxy_url"] = os.environ["MAGIC_AI_PROXY"]
+    return {
+        "activeProvider": "deepseek",
+        "profiles": profiles,
     }
+
+
+def load_config_store() -> dict[str, Any]:
+    store = _default_store()
     if CONFIG_FILE.exists():
         try:
             saved = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
             if isinstance(saved, dict):
-                for key in ("api_key", "base_url", "model", "proxy_url"):
-                    if key in saved and isinstance(saved[key], str):
-                        cfg[key] = saved[key]
+                if isinstance(saved.get("profiles"), dict):
+                    active = str(saved.get("activeProvider") or "deepseek").strip().lower()
+                    if active not in store["profiles"]:
+                        active = "deepseek"
+                    store["activeProvider"] = active
+                    for pname, pdefaults in PROVIDER_DEFAULTS.items():
+                        raw_p = saved["profiles"].get(pname)
+                        if isinstance(raw_p, dict):
+                            merged = dict(store["profiles"][pname])
+                            for field in ("api_key", "base_url", "model", "proxy_url"):
+                                if field in raw_p and isinstance(raw_p[field], str):
+                                    merged[field] = raw_p[field]
+                            if not merged["base_url"] and pdefaults["base_url"]:
+                                merged["base_url"] = pdefaults["base_url"]
+                            if not merged["model"] and pdefaults["model"]:
+                                merged["model"] = pdefaults["model"]
+                            store["profiles"][pname] = merged
+                else:
+                    # Migrate legacy flat config.json automatically without losing existing DeepSeek key
+                    legacy_base = str(saved.get("base_url") or DEFAULT_BASE_URL)
+                    legacy_model = str(saved.get("model") or DEFAULT_MODEL)
+                    target = _infer_provider(legacy_base, legacy_model)
+                    store["activeProvider"] = target
+                    for field in ("api_key", "base_url", "model", "proxy_url"):
+                        if field in saved and isinstance(saved[field], str):
+                            store["profiles"][target][field] = saved[field]
         except Exception as exc:
             LOG.warning("Failed to load config file %s: %s", CONFIG_FILE, exc)
-    if not cfg["base_url"].strip():
-        cfg["base_url"] = DEFAULT_BASE_URL
-    if not cfg["model"].strip():
-        cfg["model"] = DEFAULT_MODEL
-    return cfg
+    return store
+
+
+def _persist_config_store(store: dict[str, Any]) -> None:
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    CONFIG_FILE.write_text(json.dumps(store, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def load_config() -> dict[str, Any]:
+    store = load_config_store()
+    active = store["activeProvider"]
+    prof = dict(store["profiles"].get(active) or PROVIDER_DEFAULTS["deepseek"])
+    if not prof.get("base_url"):
+        prof["base_url"] = PROVIDER_DEFAULTS.get(active, {}).get("base_url") or DEFAULT_BASE_URL
+    if not prof.get("model"):
+        prof["model"] = PROVIDER_DEFAULTS.get(active, {}).get("model") or DEFAULT_MODEL
+    prof["activeProvider"] = active
+    prof["profiles"] = store["profiles"]
+    return prof
 
 
 def save_config(updates: dict[str, Any]) -> dict[str, Any]:
-    cfg = load_config()
-    for key in ("base_url", "model", "proxy_url"):
-        if key in updates and isinstance(updates[key], str):
-            cfg[key] = updates[key].strip()
-    if "api_key" in updates and isinstance(updates["api_key"], str):
-        new_key = updates["api_key"].strip()
-        # Keep existing key if UI submits blank or masked placeholder
-        if new_key and not new_key.startswith("sk-***"):
-            cfg["api_key"] = new_key
-    if not cfg["base_url"]:
-        cfg["base_url"] = DEFAULT_BASE_URL
-    if not cfg["model"]:
-        cfg["model"] = DEFAULT_MODEL
+    store = load_config_store()
+    action = str(updates.get("action") or "save").strip().lower()
 
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    CONFIG_FILE.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-    return cfg
+    req_provider = str(updates.get("provider") or "").strip().lower()
+    req_model = str(updates.get("model") or "").strip()
+    req_base = str(updates.get("base_url") or "").strip()
+
+    if req_provider not in store["profiles"]:
+        req_provider = _infer_provider(req_base, req_model) if (req_base or req_model) else store["activeProvider"]
+
+    prof = store["profiles"][req_provider]
+    if action == "switch":
+        store["activeProvider"] = req_provider
+        if req_model:
+            prof["model"] = req_model
+    else:
+        store["activeProvider"] = req_provider
+        for key in ("base_url", "model", "proxy_url"):
+            if key in updates and isinstance(updates[key], str):
+                prof[key] = updates[key].strip()
+        if "api_key" in updates and isinstance(updates["api_key"], str):
+            new_key = updates["api_key"].strip()
+            if new_key and "***" not in new_key:
+                prof["api_key"] = new_key
+        if not prof.get("base_url") and PROVIDER_DEFAULTS[req_provider]["base_url"]:
+            prof["base_url"] = PROVIDER_DEFAULTS[req_provider]["base_url"]
+        if not prof.get("model") and PROVIDER_DEFAULTS[req_provider]["model"]:
+            prof["model"] = PROVIDER_DEFAULTS[req_provider]["model"]
+
+    _persist_config_store(store)
+    return load_config()
+
+
+def _mask_key(key: str) -> str:
+    if not key:
+        return ""
+    return f"{key[:4]}***{key[-4:]}" if len(key) > 10 else "***"
 
 
 def public_config(cfg: dict[str, Any]) -> dict[str, Any]:
     key = cfg.get("api_key", "")
-    masked = ""
-    if key:
-        masked = f"sk-***{key[-4:]}" if len(key) > 8 else "sk-***"
+    raw_profiles = cfg.get("profiles") or {}
+    public_profiles: dict[str, dict[str, Any]] = {}
+    for pname in ("deepseek", "gemini", "custom"):
+        p = raw_profiles.get(pname) or PROVIDER_DEFAULTS[pname]
+        pkey = p.get("api_key", "")
+        public_profiles[pname] = {
+            "hasApiKey": bool(pkey),
+            "apiKeyPreview": _mask_key(pkey),
+            "baseUrl": p.get("base_url", PROVIDER_DEFAULTS[pname]["base_url"]),
+            "model": p.get("model", PROVIDER_DEFAULTS[pname]["model"]),
+            "proxyUrl": p.get("proxy_url", ""),
+        }
     return {
+        "activeProvider": cfg.get("activeProvider", "deepseek"),
         "hasApiKey": bool(key),
-        "apiKeyPreview": masked,
+        "apiKeyPreview": _mask_key(key),
         "baseUrl": cfg.get("base_url", DEFAULT_BASE_URL),
         "model": cfg.get("model", DEFAULT_MODEL),
         "proxyUrl": cfg.get("proxy_url", ""),
         "bridgeUrl": bridge_client._base_url(),
+        "profiles": public_profiles,
     }
+
+
+def build_chat_completions_url(base_url: str) -> str:
+    """Resolve OpenAI-compatible chat completions endpoint for DeepSeek, Gemini, and custom providers."""
+    clean = (base_url or DEFAULT_BASE_URL).strip().rstrip("/")
+    if clean.endswith("/chat/completions"):
+        return clean
+    lower = clean.lower()
+    if lower.endswith("/v1") or "/v1/" in lower or "/v1beta" in lower or lower.endswith("/openai"):
+        return clean + "/chat/completions"
+    return clean + "/v1/chat/completions"
 
 
 async def get_all_openai_tools() -> dict[str, dict[str, Any]]:
@@ -633,9 +758,7 @@ async def stream_deepseek_turn(session_id: str, user_text: str, include_context:
         history[:] = history[-40:]
 
     unlocked_tools: list[str] = session.setdefault("unlockedTools", [])
-    endpoint = cfg["base_url"].rstrip("/") + "/chat/completions"
-    if not endpoint.endswith("/v1/chat/completions") and "/v1/" not in endpoint:
-        endpoint = cfg["base_url"].rstrip("/") + "/v1/chat/completions"
+    endpoint = build_chat_completions_url(cfg["base_url"])
 
     headers = {
         "Authorization": f"Bearer {api_key}",
@@ -662,7 +785,7 @@ async def stream_deepseek_turn(session_id: str, user_text: str, include_context:
                 async with http.stream("POST", endpoint, headers=headers, json=payload) as resp:
                     if resp.status_code >= 400:
                         err_body = (await resp.aread()).decode("utf-8", errors="replace")
-                        err_msg = f"DeepSeek API 返回错误 (HTTP {resp.status_code}): {err_body[:600]}"
+                        err_msg = f"大模型 API 返回错误 (HTTP {resp.status_code}): {err_body[:600]}"
                         assistant_ui["error"] = err_msg
                         yield _sse("error", {"message": err_msg})
                         return
@@ -779,7 +902,7 @@ async def stream_deepseek_turn(session_id: str, user_text: str, include_context:
             assistant_ui["error"] = err_msg
             yield _sse("error", {"message": err_msg})
     except httpx.ConnectError as exc:
-        err_msg = f"无法连接 DeepSeek 服务 ({cfg['base_url']}): {exc}"
+        err_msg = f"无法连接大模型服务 ({cfg['base_url']}): {exc}"
         assistant_ui["error"] = err_msg
         yield _sse("error", {"message": err_msg})
     except Exception as exc:
