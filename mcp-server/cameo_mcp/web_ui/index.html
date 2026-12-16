@@ -98,15 +98,77 @@
   }
   .icon-btn:hover { background: var(--surface-alt); }
 
-  /* Settings Drawer */
-  .settings-panel {
+  /* Active Session Bar */
+  .session-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    background: var(--surface-alt);
+    border-bottom: 1px solid var(--border);
+    font-size: 11.5px;
+    color: var(--text-muted);
+    flex-shrink: 0;
+  }
+  .session-tag {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 10px;
+    font-weight: 500;
+    flex-shrink: 0;
+  }
+  .session-tag.new { background: #dbeafe; color: #1d4ed8; }
+  .session-tag.saved { background: #dcfce7; color: #15803d; }
+  .session-title {
+    color: var(--text);
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* Settings & History Drawers */
+  .settings-panel, .history-panel {
     display: none;
     background: var(--surface);
     border-bottom: 1px solid var(--border);
     padding: 12px;
     flex-shrink: 0;
   }
-  .settings-panel.open { display: block; }
+  .settings-panel.open, .history-panel.open { display: block; }
+  .history-panel { max-height: 240px; overflow-y: auto; padding: 8px 10px; }
+  .history-empty { font-size: 12px; color: var(--text-muted); text-align: center; padding: 10px 0; }
+  .history-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+    border: 1px solid transparent;
+  }
+  .history-item:hover { background: var(--surface-alt); }
+  .history-item.active { background: #eff6ff; border-color: #bfdbfe; }
+  .history-meta { min-width: 0; flex: 1; }
+  .history-title {
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .history-sub { font-size: 10.5px; color: var(--text-muted); }
+  .history-del {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 14px;
+    padding: 0 4px;
+    border-radius: 4px;
+  }
+  .history-del:hover { color: var(--err); background: #fee2e2; }
   .field { margin-bottom: 8px; }
   .field label {
     display: block;
@@ -318,9 +380,19 @@
       </div>
     </div>
     <div class="header-actions">
-      <button class="icon-btn" id="btnNew" title="清空当前对话">新对话</button>
+      <button class="icon-btn" id="btnHistory" title="查看和切换历史对话">历史</button>
+      <button class="icon-btn" id="btnNew" title="开启新对话（旧对话自动保存在历史中）">新对话</button>
       <button class="icon-btn" id="btnSettings" title="配置 DeepSeek API">设置</button>
     </div>
+  </div>
+
+  <div class="session-bar">
+    <span id="sessionTag" class="session-tag new">新对话</span>
+    <span id="sessionTitle" class="session-title">未发送消息</span>
+  </div>
+
+  <div class="history-panel" id="historyPanel">
+    <div id="historyList" class="history-empty">加载历史对话中...</div>
   </div>
 
   <div class="settings-panel" id="settingsPanel">
@@ -340,7 +412,7 @@
       </select>
     </div>
     <div class="field">
-      <label>HTTP 代理（可选，直连留空，例如 http://10.5.133.1:8080）</label>
+      <label>HTTP 代理（可选，直连留空，例如 http://proxy-host:port）</label>
       <input type="text" id="cfgProxy" placeholder="留空则直连" />
     </div>
     <div class="settings-footer">
@@ -378,7 +450,9 @@
 </div>
 
 <script>
-const sessionId = "magic_" + Date.now();
+const STORAGE_SESSION_KEY = "magic_ai_active_session_id";
+let sessionId = localStorage.getItem(STORAGE_SESSION_KEY) || ("magic_" + Date.now());
+localStorage.setItem(STORAGE_SESSION_KEY, sessionId);
 let isStreaming = false;
 
 const elMessages = document.getElementById("messages");
@@ -387,8 +461,26 @@ const elSend = document.getElementById("btnSend");
 const elStatusDot = document.getElementById("statusDot");
 const elStatusText = document.getElementById("statusText");
 const elSettings = document.getElementById("settingsPanel");
+const elHistory = document.getElementById("historyPanel");
+const elHistoryList = document.getElementById("historyList");
 const elModelTag = document.getElementById("modelTag");
 const elSaveMsg = document.getElementById("saveMsg");
+const elSessionTag = document.getElementById("sessionTag");
+const elSessionTitle = document.getElementById("sessionTitle");
+let currentSessionTitle = "";
+
+function updateSessionBar(title, isSaved) {
+  currentSessionTitle = title || "";
+  if (isSaved && currentSessionTitle) {
+    elSessionTag.className = "session-tag saved";
+    elSessionTag.textContent = "已保存";
+    elSessionTitle.textContent = currentSessionTitle;
+  } else {
+    elSessionTag.className = "session-tag new";
+    elSessionTag.textContent = "新对话";
+    elSessionTitle.textContent = "未发送消息";
+  }
+}
 
 function escapeHtml(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -448,9 +540,164 @@ async function refreshHealth() {
 }
 
 document.getElementById("btnSettings").addEventListener("click", () => {
+  elHistory.classList.remove("open");
   elSettings.classList.toggle("open");
   elSaveMsg.textContent = "";
 });
+
+document.getElementById("btnHistory").addEventListener("click", async () => {
+  elSettings.classList.remove("open");
+  elHistory.classList.toggle("open");
+  if (elHistory.classList.contains("open")) {
+    await refreshHistoryList();
+  }
+});
+
+function formatTime(ts) {
+  if (!ts) return "";
+  const d = new Date(ts * 1000);
+  const pad = n => String(n).padStart(2, "0");
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function createToolCard(name, args, ok, preview) {
+  const card = document.createElement("div");
+  card.className = "tool-card";
+  const badgeClass = ok === null || ok === undefined ? "run" : (ok ? "ok" : "err");
+  const badgeText = ok === null || ok === undefined ? "执行中" : (ok ? "完成" : "失败");
+  const bodyText = "参数: " + JSON.stringify(args || {}, null, 2) + (preview ? ("\n\n返回: " + preview) : "");
+  card.innerHTML = `
+    <div class="tool-header">
+      <span>⚙ ${escapeHtml(name)}</span>
+      <span class="tool-badge ${badgeClass}">${badgeText}</span>
+    </div>
+    <div class="tool-body">${escapeHtml(bodyText)}</div>
+  `;
+  card.querySelector(".tool-header").addEventListener("click", () => card.classList.toggle("expanded"));
+  return card;
+}
+
+function renderSavedMessages(uiMessages) {
+  elMessages.querySelectorAll(".msg, .err-banner").forEach(n => n.remove());
+  const welcome = document.getElementById("welcomeBox");
+  if (!uiMessages || uiMessages.length === 0) {
+    if (welcome) welcome.style.display = "block";
+    return;
+  }
+  if (welcome) welcome.style.display = "none";
+
+  for (const item of uiMessages) {
+    if (item.role === "user") {
+      const userDiv = document.createElement("div");
+      userDiv.className = "msg user";
+      userDiv.innerHTML = `<div class="bubble">${escapeHtml(item.text || "")}</div>`;
+      elMessages.appendChild(userDiv);
+    } else if (item.role === "assistant") {
+      const assistantDiv = document.createElement("div");
+      assistantDiv.className = "msg assistant";
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+
+      if (item.reasoning) {
+        const reasoningEl = document.createElement("details");
+        reasoningEl.className = "reasoning-box";
+        reasoningEl.innerHTML = `<summary>深度思考过程</summary><div class="reasoning-content">${escapeHtml(item.reasoning)}</div>`;
+        bubble.appendChild(reasoningEl);
+      }
+      if (Array.isArray(item.tools) && item.tools.length > 0) {
+        const toolsContainer = document.createElement("div");
+        for (const t of item.tools) {
+          toolsContainer.appendChild(createToolCard(t.name, t.arguments, t.ok, t.preview));
+        }
+        bubble.appendChild(toolsContainer);
+      }
+      if (item.text) {
+        const answerEl = document.createElement("div");
+        answerEl.innerHTML = renderMarkdown(item.text);
+        bubble.appendChild(answerEl);
+      }
+      if (item.error) {
+        const errDiv = document.createElement("div");
+        errDiv.className = "err-banner";
+        errDiv.textContent = item.error;
+        bubble.appendChild(errDiv);
+      }
+      assistantDiv.appendChild(bubble);
+      elMessages.appendChild(assistantDiv);
+    }
+  }
+  scrollToBottom();
+}
+
+async function restoreSession(targetSessionId) {
+  try {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(targetSessionId)}`);
+    const data = await res.json();
+    if (data.found && Array.isArray(data.uiMessages) && data.uiMessages.length > 0) {
+      sessionId = data.sessionId;
+      localStorage.setItem(STORAGE_SESSION_KEY, sessionId);
+      updateSessionBar(data.title || "历史对话", true);
+      renderSavedMessages(data.uiMessages);
+      return true;
+    }
+  } catch (e) {
+    // ignore restore error
+  }
+  updateSessionBar("", false);
+  renderSavedMessages([]);
+  return false;
+}
+
+async function refreshHistoryList() {
+  try {
+    const res = await fetch("/api/sessions");
+    const data = await res.json();
+    const sessions = data.sessions || [];
+    if (sessions.length === 0) {
+      elHistoryList.className = "history-empty";
+      elHistoryList.textContent = "暂无历史对话记录";
+      return;
+    }
+    elHistoryList.className = "";
+    elHistoryList.innerHTML = "";
+    for (const s of sessions) {
+      const item = document.createElement("div");
+      item.className = "history-item" + (s.sessionId === sessionId ? " active" : "");
+      item.innerHTML = `
+        <div class="history-meta">
+          <div class="history-title">${escapeHtml(s.title)}</div>
+          <div class="history-sub">${formatTime(s.updatedAt)} · ${Math.ceil((s.messageCount || 0) / 2)} 轮对话</div>
+        </div>
+        <button class="history-del" title="删除此对话">×</button>
+      `;
+      item.querySelector(".history-meta").addEventListener("click", async () => {
+        if (isStreaming) return;
+        await restoreSession(s.sessionId);
+        elHistory.classList.remove("open");
+      });
+      item.querySelector(".history-del").addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        if (isStreaming) return;
+        await fetch(`/api/sessions/${encodeURIComponent(s.sessionId)}`, { method: "DELETE" });
+        if (s.sessionId === sessionId) {
+          startNewSession();
+        }
+        await refreshHistoryList();
+      });
+      elHistoryList.appendChild(item);
+    }
+  } catch (e) {
+    elHistoryList.className = "history-empty";
+    elHistoryList.textContent = "加载历史记录失败";
+  }
+}
+
+function startNewSession() {
+  sessionId = "magic_" + Date.now();
+  localStorage.setItem(STORAGE_SESSION_KEY, sessionId);
+  updateSessionBar("", false);
+  renderSavedMessages([]);
+}
 
 document.getElementById("btnSaveCfg").addEventListener("click", async () => {
   const payload = {
@@ -475,13 +722,8 @@ document.getElementById("btnSaveCfg").addEventListener("click", async () => {
 
 document.getElementById("btnNew").addEventListener("click", async () => {
   if (isStreaming) return;
-  await fetch("/api/chat/reset", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sessionId }),
-  });
-  elMessages.querySelectorAll(".msg, .err-banner").forEach(n => n.remove());
-  document.getElementById("welcomeBox").style.display = "block";
+  elHistory.classList.remove("open");
+  startNewSession();
 });
 
 document.querySelectorAll(".chip").forEach(chip => {
@@ -505,6 +747,10 @@ async function sendMessage() {
 
   const welcome = document.getElementById("welcomeBox");
   if (welcome) welcome.style.display = "none";
+  if (!currentSessionTitle) {
+    const clean = text.replace(/\s+/g, " ").trim();
+    updateSessionBar(clean.length > 24 ? clean.slice(0, 24) + "..." : clean, true);
+  }
 
   isStreaming = true;
   elSend.disabled = true;
@@ -609,6 +855,7 @@ async function sendMessage() {
           bubble.appendChild(errDiv);
           if (!fullAnswer) answerEl.textContent = "";
         } else if (evName === "done") {
+          if (payload.title) updateSessionBar(payload.title, true);
           if (!fullAnswer) answerEl.textContent = "已完成操作。";
         }
         scrollToBottom();
@@ -628,6 +875,7 @@ async function sendMessage() {
 }
 
 refreshHealth();
+restoreSession(sessionId);
 setInterval(refreshHealth, 8000);
 </script>
 </body>
